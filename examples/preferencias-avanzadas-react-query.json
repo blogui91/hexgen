@@ -1,0 +1,10 @@
+{
+  "feature": "settings",
+  "screen": { "name": "Preferencias avanzadas", "route": "/(dashboard)/configuracion/avanzado" },
+  "reuse": ["settings/GetUserSettingsUseCase"],
+  "create": [
+    { "name": "ResetUserSettings", "entity": "UserSettings", "repository": "UserSettingsRepository", "output": "void", "description": "Restablece la configuración por defecto" },
+    { "name": "SearchUserSettings", "entity": "UserSettings", "input": "language:string, page?:number" }
+  ],
+  "choices": { "dataLayer": "react-query" }
+}

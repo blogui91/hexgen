@@ -1,0 +1,11 @@
+{
+  "feature": "settings",
+  "screen": { "name": "Configuración", "route": "/(dashboard)/configuracion" },
+  "reuse": ["users/GetCurrentUserUseCase", "users/ListUsersUseCase", "auth/LogoutUseCase"],
+  "create": [
+    { "name": "GetUserSettings", "description": "Obtiene la configuración del usuario actual",
+      "entity": "UserSettings", "entityFields": "id:string, language:string, notifications:boolean, itemsPerPage:number" },
+    { "name": "UpdateUserSettings", "description": "Actualiza idioma, notificaciones y paginación",
+      "entity": "UserSettings", "input": "language:string, notifications:boolean, itemsPerPage?:number" }
+  ]
+}

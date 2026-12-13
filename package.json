@@ -1,0 +1,17 @@
+{
+  "name": "hexgen",
+  "version": "0.1.0",
+  "description": "CLI interactivo para generar pantallas y casos de uso con arquitectura hexagonal en Next.js",
+  "type": "module",
+  "bin": { "hexgen": "./bin/hexgen.mjs" },
+  "files": ["bin", "src"],
+  "engines": { "node": ">=18.17" },
+  "scripts": {
+    "gen": "hexgen"
+  },
+  "dependencies": {
+    "@clack/prompts": "^0.11.0",
+    "picocolors": "^1.1.1",
+    "ts-morph": "^26.0.0"
+  }
+}
