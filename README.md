@@ -28,6 +28,7 @@ Agrega un script en el `package.json` de tu proyecto si quieres: `"gen": "hexgen
 | `hexgen usecase` | Solo casos de uso (sin pantalla) |
 | `hexgen list` | Casos de uso por feature, su firma y si están conectados en la composición |
 | `hexgen check` | Valida fronteras entre capas y features (sale con código 1 si hay violaciones: úsalo en CI) |
+| `hexgen test [archivo\|Clase]` | Pruebas unitarias de un archivo que ya existe (hecho con hexgen o a mano), con el modelo de pruebas |
 
 Banderas: `--plan plan.json` (no interactivo), `--dry-run` (no escribe), `--yes` (no pide confirmación), `--no-ai`, `--cwd <carpeta>`.
 
@@ -122,6 +123,59 @@ Red de seguridad sobre lo que devuelva el modelo: se descartan ids inexistentes,
 
 Probado con `qwen2.5-coder:7b` (~1 min por propuesta en esta máquina). Los modelos pequeños se equivocan a veces: por eso siempre confirmas tú.
 
+## Pruebas unitarias con IA local (`hexgen test`)
+
+Un archivo con lógica = un archivo de prueba a su lado (`login.use-case.ts` → `login.use-case.test.ts`). No importa si el archivo lo generó hexgen.
+
+```bash
+hexgen test FinishCapture                 # por nombre de clase (con o sin sufijo UseCase)
+hexgen test src/features/x/infrastructure/bff/bff-capture.repository.ts
+hexgen test --missing                     # todos los archivos con lógica que no tienen prueba
+hexgen test                               # elige de la lista (vienen marcados los que no tienen prueba)
+hexgen test FinishCapture --dry-run       # muestra exactamente lo que se enviaría al modelo
+hexgen test --missing --no-ai             # sin IA: dobles listos y un it.todo por comportamiento
+```
+
+**Dos modelos.** `ai.model` planea (`hexgen screen`/`usecase`); `ai.tests.model` solo escribe pruebas. Se eligen en `hexgen init` o con `--model` en una corrida.
+
+Medido en una laptop sin GPU (i7 de 4 núcleos, 32 GB), con el mismo prompt de un caso de uso real:
+
+| Modelo | Tipo | Velocidad | Resultado |
+|---|---|---|---|
+| `gpt-oss:20b` (`think: "low"`) | MoE, 4 de 32 expertos | 8 tok/s | **Recomendado.** Usa los ayudantes del proyecto y sigue su estilo; 3-9 min por archivo |
+| `qwen2.5-coder:7b` | denso | 4.6 tok/s | Aceptable, con errores de imports que el reintento corrige |
+| `lfm2.5:8b` | MoE, ~1B activos | 16.6 tok/s | Rápido, pero mezcla su razonamiento con el código y lo deja inválido |
+| `inkling-2-mini` | MoE, 8 de 128 expertos | 3 tok/s | Demasiado lento en CPU; con `think: false` respondió vacío |
+
+**Cómo se mantiene acotado.** Antes de llamar al modelo, hexgen analiza el archivo con TypeScript y arma un prompt corto:
+
+| Tipo de archivo | Cómo se reconoce | Qué se le pide al modelo |
+|---|---|---|
+| Caso de uso | clase con `execute()` | un doble por cada dependencia del constructor; verificar resultado **y** llamadas |
+| Adaptador | clase en `infrastructure/`, o funciones de `infrastructure/` que usan el framework, `fetch` o un SDK | sin red real: `fetch` y variables de entorno simulados; verificar petición y mapeo de la respuesta |
+| Módulo | funciones o clases de lógica (dominio, mappers, validadores) | tablas entrada → salida, sin mocks |
+
+El prompt lleva solo: el archivo, las declaraciones que usa (tipos, puertos, funciones; hasta 2 niveles), los ayudantes de prueba del feature que mencionan esos tipos (`test-support/`, `fakes`, `mocks`…), una prueba vecina como ejemplo de estilo y la lista de comportamientos a cubrir (cada `if`, `catch`, `case` y el camino principal, sacados del código). En los casos de uso también va un esqueleto con los imports y los dobles ya correctos.
+
+**Nada se queda escrito si no pasa.** Cada intento pasa por:
+
+1. Reglas propias: sin `any`, sin `@ts-ignore`, sin asignar globales ni `process.env` a mano (se usa `vi.stubGlobal`/`vi.stubEnv`), sin `.only`/`.skip`/`.todo`, cada prueba con al menos un `expect`, sin mockear el archivo que se prueba.
+2. TypeScript (con el `tsconfig.json` del proyecto), solo sobre el archivo de prueba.
+3. El runner del proyecto (Vitest o Jest), solo con ese archivo.
+4. El formateador (con Biome, sus errores de lint también cuentan).
+
+Si algo falla, los errores se le devuelven al modelo (hasta `ai.tests.attempts`, 3 por defecto). Si el modelo insiste en una aserción que el código contradice (la misma prueba falla dos veces con `AssertionError`, o en el último intento), hexgen quita solo esas pruebas, conserva las que pasan y te las lista como **descartadas**: pueden ser un error del modelo o un bug real del código. Si al final no pasa, no se toca el proyecto: el último intento queda en `.hexgen/borradores/<archivo>.test.ts.txt` (en .txt para que ni tsc ni el runner lo levanten; agrega `.hexgen/` a tu `.gitignore`).
+
+Correcciones automáticas (sin gastar un intento del modelo): `vi.Mock` → `Mock` importado de vitest, imports sin usar (con Biome, solo en archivos nuevos). Si el archivo lee `process.env` al cargarse, el prompt pide `vi.resetModules()` + `import()` en cada prueba. Un `vi.stubGlobal`/`vi.stubEnv` fuera de `beforeEach` cuando `afterEach` lo deshace se rechaza antes de correr.
+
+**Una prueba que pasa no prueba que cubra su rama.** En terramoda, una prueba que decía cubrir "la liga de regreso es nula" salía en realidad por la rama anterior. Si instalas `@vitest/coverage-v8`, revisa la cobertura de los archivos probados.
+
+**Si el archivo ya tiene pruebas**, el modelo ve el archivo existente y solo devuelve lo que falta; hexgen agrega esos `it()` dentro del `describe` y une los imports sin tocar las pruebas que ya estaban. Si no encuentra nada que falte, no cambia nada.
+
+**Privacidad.** `hexgen test` sí envía código fuente (a diferencia de `hexgen screen`, que solo envía nombres y firmas). Por eso se niega a correr si `ai.host` no es esta máquina (`localhost`, `127.0.0.1`, `::1`); si tu Ollama vive en otro servidor tuyo, actívalo explícitamente con `"ai": { "allowRemoteHost": true }`. Con `--dry-run` ves el prompt completo antes de enviar nada.
+
+Las pruebas que pasan describen lo que el código **hace hoy**, no necesariamente lo que **debería** hacer: léelas antes de hacer commit.
+
 ## Modo no interactivo (`--plan`)
 
 Útil para repetir una generación o para que otra herramienta arme el plan:
@@ -170,7 +224,13 @@ hexgen screen --plan examples/configuracion.json --dry-run
   },
   "useCaseSuffix": "UseCase",
   "choices": { "dataLayer": "server-actions", "validation": "zod", "...": "..." },
-  "ai": { "enabled": true, "host": "http://localhost:11434", "model": "qwen2.5-coder:7b", "timeoutMs": 180000 }
+  "ai": {
+    "enabled": true,
+    "host": "http://localhost:11434",
+    "model": "qwen2.5-coder:7b",
+    "timeoutMs": 180000,
+    "tests": { "model": "gpt-oss:20b", "think": "low", "numCtx": 16384, "attempts": 3 }
+  }
 }
 ```
 
@@ -196,4 +256,6 @@ Infrastructure puede importar de application porque ahí viven los puertos que i
 - Si `container.ts` no sigue el patrón `export const xContainer = { ... }`, hexgen no podrá editarlo.
 - En modo `factories`, una fábrica cuenta como tal si es una función exportada que termina en `return new XUseCase(...)`. `composition.client.ts` se ignora: arma servicios del navegador, no casos de uso de servidor.
 - Las fábricas que reciben parámetros (como `createResolveSessionUseCase(getJar)`) no se reutilizan automáticamente.
+- `hexgen test` todavía no cubre componentes, hooks ni pantallas (`.tsx`, `presentation/`): necesitan Testing Library y otro tipo de prompt.
+- `hexgen test` con Jest está implementado pero solo se probó con Vitest.
 - Los dobles de prueba que no sean clases ni objetos tipados con el puerto (por ejemplo, un `as unknown as Puerto` dentro de cada prueba) no se completan solos: tsc te los señalará.

@@ -139,3 +139,88 @@ function sanitize(parsed, scan, feature) {
   }
   return { reuse: [...reuse.values()], create };
 }
+
+// ---------------------------------------------------------------- pruebas unitarias
+
+/** true si el host de Ollama es esta misma máquina. hexgen test envía código fuente: solo a un host local. */
+export function isLocalHost(host) {
+  try {
+    const { hostname } = new URL(host);
+    return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(hostname) || hostname.endsWith('.localhost');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Chat con Ollama en streaming. Llama onProgress({ phase, tokens, tokensPerSecond }) mientras genera.
+ * El tiempo de espera es por inactividad: firstTokenMs para leer el contexto y idleMs entre tokens.
+ */
+export async function chatStream({ ai, model, think, numCtx, messages, onProgress = () => {}, firstTokenMs, idleMs = 120000 }) {
+  const controller = new AbortController();
+  let timer;
+  const arm = (ms) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(new Error(`Ollama no respondió en ${Math.round(ms / 1000)} s`)), ms);
+  };
+  arm(firstTokenMs ?? Math.max(ai.timeoutMs ?? 180000, 300000));
+  try {
+    const res = await fetch(`${ai.host.replace(/\/$/, '')}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: model ?? ai.model,
+        stream: true,
+        ...(think === undefined ? {} : { think }),
+        // Sin esto Ollama recorta el contexto a 2-4k tokens y el modelo no ve el archivo completo.
+        options: { temperature: 0.2, num_ctx: numCtx ?? 8192 },
+        messages,
+      }),
+    });
+    if (!res.ok) throw new Error(`Ollama respondió ${res.status}: ${await res.text()}`);
+    onProgress({ phase: 'reading', tokens: 0 });
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let content = '';
+    let tokens = 0;
+    let thinkingTokens = 0;
+    let started = 0;
+    for await (const chunk of res.body) {
+      buffer += decoder.decode(chunk, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line);
+        if (msg.error) throw new Error(`Ollama: ${msg.error}`);
+        if (msg.message?.thinking) onProgress({ phase: 'thinking', tokens: ++thinkingTokens });
+        const piece = msg.message?.content ?? '';
+        if (piece) {
+          if (!started) started = Date.now();
+          content += piece;
+          tokens++;
+          const secs = (Date.now() - started) / 1000;
+          onProgress({ phase: 'writing', tokens, tokensPerSecond: secs > 1 ? tokens / secs : 0 });
+        }
+        arm(idleMs);
+        if (msg.done) return content;
+      }
+    }
+    return content;
+  } catch (error) {
+    if (controller.signal.aborted && controller.signal.reason) throw controller.signal.reason;
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Extrae el bloque de código TypeScript más largo de la respuesta (o todo el texto si no hay bloques). */
+export function extractCode(content) {
+  const blocks = [...content.matchAll(/```(?:ts|typescript|tsx)?[^\n]*\n([\s\S]*?)```/g)].map((m) => m[1]);
+  if (blocks.length) return blocks.sort((a, b) => b.length - a.length)[0].trim() + '\n';
+  const open = content.match(/```(?:ts|typescript|tsx)?[^\n]*\n([\s\S]*)$/); // respuesta cortada sin cerrar el bloque
+  return (open ? open[1] : content).trim() + '\n';
+}

@@ -1,0 +1,35 @@
+{
+  "paths": {
+    "featuresDir": "src/features",
+    "appDir": "src/app",
+    "sharedDir": "src/shared",
+    "featuresAlias": null,
+    "sharedAlias": null
+  },
+  "layout": {
+    "entities": "domain/entities",
+    "repositories": "domain/repositories",
+    "useCases": "application/use-cases",
+    "adapters": "infrastructure/repositories",
+    "screens": "presentation/screens",
+    "container": "container.ts",
+    "publicApi": "index.ts"
+  },
+  "useCaseSuffix": "UseCase",
+  "choices": {
+    "dataLayer": "server-actions",
+    "validation": "zod",
+    "adapter": "http",
+    "inMemoryAdapter": true,
+    "tests": "vitest",
+    "styling": "tailwind",
+    "format": "prettier"
+  },
+  "ai": {
+    "enabled": true,
+    "provider": "ollama",
+    "host": "http://localhost:11434",
+    "model": "qwen2.5-coder:7b",
+    "timeoutMs": 180000
+  }
+}

@@ -118,8 +118,18 @@ export const DEFAULT_CONFIG = {
     enabled: false,
     provider: 'ollama',
     host: 'http://localhost:11434',
-    model: 'qwen2.5-coder:7b',
+    model: 'qwen2.5-coder:7b', // planea: propone qué casos de uso reutilizar o crear (hexgen screen/usecase)
     timeoutMs: 180000,
+    // hexgen test envía código fuente: solo corre contra un Ollama en esta máquina salvo que lo permitas aquí.
+    allowRemoteHost: false,
+    // Segundo modelo, solo para "hexgen test": escribe pruebas unitarias de archivos existentes.
+    // Un modelo MoE (mezcla de expertos) rinde mejor en CPU: solo activa una parte de sus parámetros por token.
+    tests: {
+      model: 'gpt-oss:20b',
+      think: 'low', // razonamiento previo: false | true | "low" | "medium" | "high" (gpt-oss solo acepta niveles)
+      numCtx: 16384, // contexto que se le da al modelo; el prompt de hexgen test cabe en ~3-4k tokens
+      attempts: 3, // intentos: si tsc o las pruebas fallan, se le devuelven los errores al modelo
+    },
   },
 };
 
