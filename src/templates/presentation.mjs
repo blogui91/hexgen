@@ -1,6 +1,6 @@
 // Plantillas de presentación para Next.js (App Router).
 // Un "binding" describe un caso de uso usado por la pantalla (nuevo o reutilizado):
-// { className, prop, kind, fields, hasInput, complex, containerVar, title, varName, apiPath,
+// { className, key, importName, useCaseExpr, executeType, kind, fields, hasInput, complex, title, varName, apiPath,
 //   hookName, actionName, formName, containerSpec, typeSpec, publicSpec }
 
 const cx = (styling, classes) => (styling === 'tailwind' ? ` className="${classes}"` : '');
@@ -15,15 +15,27 @@ function importLines(entries, typeOnly = false) {
 
 // ---------- Validación (zod o manual) ----------
 
+/**
+ * Mensajes de error en español. zod 3 usa required_error / invalid_type_error;
+ * zod 4 los quitó y usa una sola función `error`.
+ */
+function zodMessages(f, typeLabel, zodMajor) {
+  const required = `'${f.name} es obligatorio'`;
+  const invalid = `'${f.name} debe ser ${typeLabel}'`;
+  return zodMajor >= 4
+    ? `{ error: (issue) => (issue.input === undefined ? ${required} : ${invalid}) }`
+    : `{ required_error: ${required}, invalid_type_error: ${invalid} }`;
+}
+
 /** source: 'form' (FormData), 'search' (searchParams) o 'json' (body JSON) */
-function zodField(f, source) {
-  const req = `required_error: '${f.name} es obligatorio'`;
-  const num = `{ ${req}, invalid_type_error: '${f.name} debe ser un número' }`;
+function zodField(f, source, zodMajor = 3) {
+  const num = zodMessages(f, 'un número', zodMajor);
+  const str = zodMessages(f, 'texto', zodMajor);
   if (source === 'json') {
     const base =
       f.type === 'number' ? `z.number(${num})`
-      : f.type === 'boolean' ? `z.boolean({ ${req} })`
-      : `z.string({ ${req} })${f.optional ? '' : `.min(1, '${f.name} es obligatorio')`}`;
+      : f.type === 'boolean' ? `z.boolean(${zodMessages(f, 'verdadero o falso', zodMajor)})`
+      : `z.string(${str})${f.optional ? '' : `.min(1, '${f.name} es obligatorio')`}`;
     return f.optional ? `${base}.optional()` : base;
   }
   if (f.type === 'boolean') return `z.preprocess((value) => value === 'on' || value === 'true', z.boolean())`;
@@ -32,12 +44,12 @@ function zodField(f, source) {
   }
   return f.optional
     ? `z.preprocess((value) => (value === '' ? undefined : value), z.string().optional())`
-    : `z.string({ ${req} }).min(1, '${f.name} es obligatorio')`;
+    : `z.string(${str}).min(1, '${f.name} es obligatorio')`;
 }
 
-export function zodSchema(name, fields, source) {
+export function zodSchema(name, fields, source, zodMajor = 3) {
   return `const ${name} = z.object({
-${fields.map((f) => `  ${f.name}: ${zodField(f, source)},`).join('\n')}
+${fields.map((f) => `  ${f.name}: ${zodField(f, source, zodMajor)},`).join('\n')}
 });`;
 }
 
@@ -70,13 +82,13 @@ const validatorName = (b) => (b.validation === 'zod' ? `${b.varName}Schema` : `p
 
 function validatorDecl(b, source) {
   if (!b.hasInput) return '';
-  return b.validation === 'zod' ? zodSchema(validatorName(b), b.fields, source) : manualParser(validatorName(b), b.fields, source);
+  return b.validation === 'zod' ? zodSchema(validatorName(b), b.fields, source, b.zodMajor) : manualParser(validatorName(b), b.fields, source);
 }
 
 /** Devuelve [código que valida `rawExpr` y declara `input`, en caso de error ejecuta `onError(msgExpr)`] */
 function validateBlock(b, rawExpr, onError, indent = '  ') {
   if (!b.hasInput) return '';
-  const cast = b.complex ? ` as unknown as Parameters<typeof ${b.containerVar}.${b.prop}.execute>[0]` : '';
+  const cast = b.complex ? ` as unknown as Parameters<${b.executeType}>[0]` : '';
   const code =
     b.validation === 'zod'
       ? `const parsed = ${validatorName(b)}.safeParse(${rawExpr});
@@ -118,7 +130,7 @@ function inputFromSearchObject(b, objName) {
     if (f.type === 'number') return `${f.name}: ${f.optional ? `${str} ? Number(${v}) : undefined` : `Number(${v} ?? 0)`}`;
     return `${f.name}: ${f.optional ? str : `${str} ?? ''`}`;
   });
-  const cast = b.complex ? ` as unknown as Parameters<typeof ${b.containerVar}.${b.prop}.execute>[0]` : '';
+  const cast = b.complex ? ` as unknown as Parameters<${b.executeType}>[0]` : '';
   return `{ ${parts.join(', ')} }${cast}`;
 }
 
@@ -147,7 +159,7 @@ export function actionsFile(commands, { route }) {
   const imports = [
     `import { revalidatePath } from 'next/cache';`,
     ...(commands.some((b) => b.hasInput && b.validation === 'zod') ? [`import { z } from 'zod';`] : []),
-    ...importLines(commands.map((b) => ({ spec: b.containerSpec, name: b.containerVar }))),
+    ...importLines(commands.map((b) => ({ spec: b.containerSpec, name: b.importName }))),
     `import type { ActionState } from './action-state';`,
   ];
   const blocks = commands.map((b) => {
@@ -156,7 +168,7 @@ export function actionsFile(commands, { route }) {
     const source = b.validation === 'zod' ? 'Object.fromEntries(formData)' : 'formData';
     return `${decl ? decl + '\n\n' : ''}export async function ${b.actionName}(_previous: ActionState, ${b.hasInput ? 'formData' : '_formData'}: FormData): Promise<ActionState> {
 ${validateBlock(b, source, onError)}  try {
-    await ${b.containerVar}.${b.prop}.execute(${b.hasInput ? 'input' : ''});
+    await ${b.useCaseExpr}.execute(${b.hasInput ? 'input' : ''});
     revalidatePath('${route}');
     return { status: 'success', message: 'Listo' };
   } catch (error) {
@@ -190,9 +202,9 @@ ${b.fields.map((f) => formField(f, styling)).join('\n')}
         {isPending ? 'Procesando…' : '${b.title}'}
       </button>
       {state.message && (
-        <p role="status"${cx(styling, "text-sm")} data-status={state.status}>
+        <output${cx(styling, "block text-sm")} data-status={state.status}>
           {state.message}
-        </p>
+        </output>
       )}
     </form>
   );
@@ -203,10 +215,10 @@ ${b.fields.map((f) => formField(f, styling)).join('\n')}
 export function serverScreenFile(screen, queries, commands, { styling }) {
   const needsSearch = queries.some((b) => b.hasInput);
   const imports = [
-    ...importLines(queries.map((b) => ({ spec: b.containerSpec, name: b.containerVar }))),
-    ...commands.map((b) => `import { ${b.formName} } from './${b.formName}';`),
+    ...importLines(queries.map((b) => ({ spec: b.containerSpec, name: b.importName }))),
+    ...commands.map((b) => `import { ${b.formName} } from './${b.formFile}';`),
   ];
-  const calls = queries.map((b) => `${b.containerVar}.${b.prop}.execute(${b.hasInput ? inputFromSearchObject(b, 'query') : ''})`);
+  const calls = queries.map((b) => `${b.useCaseExpr}.execute(${b.hasInput ? inputFromSearchObject(b, 'query') : ''})`);
   const load =
     queries.length === 0
       ? ''
@@ -244,11 +256,11 @@ export function routeHandlerFile(b) {
     : 'body';
   const onError = (msg) => `return NextResponse.json({ message: ${msg} }, { status: 400 });`;
   return `import { NextResponse, type NextRequest } from 'next/server';
-${zod ? `import { z } from 'zod';\n` : ''}import { ${b.containerVar} } from '${b.publicSpec}';
+${zod ? `import { z } from 'zod';\n` : ''}import { ${b.importName} } from '${b.publicSpec}';
 
 ${validatorDecl(b, source)}${b.hasInput ? '\n\n' : ''}export async function ${verb}(${b.hasInput ? 'request' : '_request'}: NextRequest) {
 ${!isQuery && b.hasInput ? '  const body = await request.json().catch(() => ({}));\n' : ''}${validateBlock(b, raw, onError)}  try {
-    const result = await ${b.containerVar}.${b.prop}.execute(${b.hasInput ? 'input' : ''});
+    const result = await ${b.useCaseExpr}.execute(${b.hasInput ? 'input' : ''});
     return NextResponse.json(result ?? null);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Error inesperado';
@@ -266,7 +278,7 @@ export function hooksFile(screen, bindings) {
       const url = b.hasInput ? `\`${b.apiPath}?\${toSearch(input)}\`` : `'${b.apiPath}'`;
       return `export function ${b.hookName}(${arg}) {
   return useQuery({
-    queryKey: ['${b.feature}', '${b.prop}'${b.hasInput ? ', input' : ''}],
+    queryKey: ['${b.feature}', '${b.key}'${b.hasInput ? ', input' : ''}],
     queryFn: () => request<Output<${b.className}>>(${url}),
   });
 }`;
@@ -347,7 +359,7 @@ ${b.fields.map((f) => formField(f, styling)).join('\n')}
         {mutation.isPending ? 'Procesando…' : '${b.title}'}
       </button>
       {mutation.isError && <p role="alert">{mutation.error.message}</p>}
-      {mutation.isSuccess && <p role="status">Listo</p>}
+      {mutation.isSuccess && <output>Listo</output>}
     </form>
   );
 }
@@ -359,7 +371,7 @@ export function clientScreenFile(screen, queries, commands, { styling }) {
   const hookNames = queries.map((b) => b.hookName);
   const imports = [
     ...(hookNames.length ? [`import { ${hookNames.join(', ')} } from './hooks';`] : []),
-    ...commands.map((b) => `import { ${b.formName} } from './${b.formName}';`),
+    ...commands.map((b) => `import { ${b.formName} } from './${b.formFile}';`),
   ];
   const typeImports = needsSearch ? '' : '';
   const render = (b) =>
@@ -438,7 +450,7 @@ export function loadingFile() {
 export function errorFile() {
   return `'use client';
 
-export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function ErrorPage({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   return (
     <div role="alert">
       <p>Ocurrió un error: {error.message}</p>

@@ -70,6 +70,7 @@ export const CHOICES = [
     default: 'none',
     options: [
       { value: 'prettier', label: 'Prettier', hint: 'usa el prettier del proyecto' },
+      { value: 'biome', label: 'Biome', hint: 'biome check --write: formato y orden de imports' },
       { value: 'none', label: 'No formatear' },
     ],
   },
@@ -94,15 +95,22 @@ export const DEFAULT_CONFIG = {
     featuresAlias: '@/features',
     sharedAlias: '@/shared',
   },
+  // Convención de nombres de archivo: "kebab" (auth.repository.ts, login.use-case.ts) o "pascal" (AuthRepository.ts).
+  naming: 'kebab',
+  // Cómo se arman los casos de uso (composition root):
+  //  "factories": composition.ts con funciones createXUseCase() y API pública de servidor en server.ts
+  //  "container": container.ts con un objeto { x: new XUseCase(...) } y API pública en index.ts
+  composition: 'factories',
   // Subcarpetas dentro de cada feature. Ajústalas si tu equipo usa otros nombres.
+  // En "adapters", {tech} se reemplaza por la tecnología del adaptador (http, in-memory).
   layout: {
-    entities: 'domain/entities',
-    repositories: 'domain/repositories',
+    entities: 'domain',
+    repositories: 'application/ports',
     useCases: 'application/use-cases',
-    adapters: 'infrastructure/repositories',
+    adapters: 'infrastructure/{tech}',
     screens: 'presentation/screens',
-    container: 'container.ts',
-    publicApi: 'index.ts',
+    container: 'composition.ts', // archivo del composition root ("container.ts" en modo container)
+    publicApi: 'server.ts', // donde hexgen expone lo nuevo ("index.ts" en modo container); acepta una lista
   },
   useCaseSuffix: 'UseCase',
   choices: choiceDefaults(),
@@ -129,13 +137,69 @@ export function detectProjectDefaults(cwd) {
   detected.paths.featuresAlias = alias(detected.paths.featuresDir);
   detected.paths.sharedAlias = alias(detected.paths.sharedDir);
 
+  Object.assign(detected, detectStructure(path.join(cwd, detected.paths.featuresDir), detected));
+
   const pkg = readJson(path.join(cwd, 'package.json')) ?? {};
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   if (deps.prettier) detected.choices.format = 'prettier';
+  else if (deps['@biomejs/biome']) detected.choices.format = 'biome';
   if (deps.jest && !deps.vitest) detected.choices.tests = 'jest';
   if (!deps.tailwindcss) detected.choices.styling = 'none';
   return detected;
 }
+
+/**
+ * Mira las features que ya existen para seguir su estilo en lugar de imponer el predeterminado:
+ * convención de nombres, carpeta de puertos, de entidades, de adaptadores y archivo de API pública.
+ */
+export function detectStructure(featuresRoot, base) {
+  const layout = { ...base.layout };
+  let naming = base.naming;
+  let composition = base.composition;
+  if (!exists(featuresRoot)) return { naming, composition, layout };
+
+  const features = fs.readdirSync(featuresRoot, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(featuresRoot, d.name));
+  const anyHas = (sub) => features.some((f) => exists(path.join(f, sub)));
+  const firstOf = (options) => options.find(anyHas);
+
+  // Composition root: funciones fábrica (composition.ts) u objeto container (container.ts)
+  const hasFactories = anyHas('composition.ts') || anyHas('composition.server.ts');
+  if (hasFactories || anyHas('container.ts')) {
+    composition = hasFactories ? 'factories' : 'container';
+    Object.assign(layout, compositionLayout(composition, { hasServerApi: anyHas('server.ts'), hasIndex: anyHas('index.ts') }));
+  }
+
+  layout.repositories = firstOf(['application/ports', 'domain/repositories', 'domain/ports']) ?? layout.repositories;
+  // domain/entities solo si ahí vive la mayoría del dominio (no basta con que exista la carpeta)
+  const tsFiles = (dir) => (exists(dir) ? fs.readdirSync(dir).filter((n) => /\.tsx?$/.test(n) && !/\.test\./.test(n)).length : 0);
+  const inEntities = features.reduce((n, f) => n + tsFiles(path.join(f, 'domain/entities')), 0);
+  const loose = features.reduce((n, f) => n + tsFiles(path.join(f, 'domain')), 0);
+  if (inEntities || loose) layout.entities = inEntities > loose ? 'domain/entities' : 'domain';
+  layout.adapters = firstOf(['infrastructure/repositories', 'infrastructure/adapters']) ?? layout.adapters;
+
+  const sample = [];
+  const walk = (dir, depth) => {
+    if (depth > 4 || sample.length > 200) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) walk(path.join(dir, entry.name), depth + 1);
+      else sample.push(entry.name);
+    }
+  };
+  features.forEach((f) => walk(f, 0));
+  const kebabFiles = sample.filter((n) => /\.(use-case|repository)\.tsx?$/.test(n)).length;
+  const pascalFiles = sample.filter((n) => /^[A-Z]\w*(UseCase|Repository)\.tsx?$/.test(n)).length;
+  if (kebabFiles || pascalFiles) naming = kebabFiles >= pascalFiles ? 'kebab' : 'pascal';
+  return { naming, composition, layout };
+}
+
+/** Archivo del composition root y de la API pública que corresponden a cada estilo de composición. */
+export function compositionLayout(composition, { hasServerApi = true, hasIndex = false } = {}) {
+  if (composition === 'container') return { container: 'container.ts', publicApi: 'index.ts' };
+  return { container: 'composition.ts', publicApi: hasIndex && !hasServerApi ? 'index.ts' : 'server.ts' };
+}
+
+/** La API pública puede ser un archivo o varios (p. ej. client.ts y server.ts en Next). */
+export const publicApiFiles = (layout) => [].concat(layout.publicApi);
 
 /** Busca en tsconfig.paths un alias que apunte a `dir` (p. ej. "@/*" -> "./src/*" da "@/features"). */
 export function aliasFor(cwd, dir) {

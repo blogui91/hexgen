@@ -21,10 +21,34 @@ export const camel = (s) => {
 };
 export const kebab = (s) => words(s).join('-');
 
+/**
+ * Nombre de archivo (sin extensión) según la convención del proyecto.
+ *
+ *  naming "kebab" (predeterminada): kebab-case con el rol separado por un punto.
+ *    entity     UserSettings                -> user-settings
+ *    port       UserSettingsRepository      -> user-settings.repository
+ *    adapter    HttpUserSettingsRepository  -> http-user-settings.repository
+ *    useCase    UpdateUserSettings(UseCase) -> update-user-settings.use-case
+ *    component  ConfiguracionScreen         -> configuracion-screen
+ *    provider   QueryProvider               -> query.provider
+ *  naming "pascal": el nombre del tipo tal cual (UserSettingsRepository, UpdateUserSettingsUseCase...).
+ */
+export function fileBase(kind, name, naming = 'kebab', { useCaseSuffix = 'UseCase' } = {}) {
+  if (naming === 'pascal') return name;
+  if (kind === 'entity' || kind === 'component') return kebab(name);
+  if (kind === 'useCase') {
+    const base = useCaseSuffix && name.endsWith(useCaseSuffix) ? name.slice(0, -useCaseSuffix.length) : name;
+    return `${kebab(base)}.use-case`;
+  }
+  // port, adapter, provider...: el último término del nombre es el rol
+  const w = words(name);
+  return w.length < 2 ? w.join('') : `${w.slice(0, -1).join('-')}.${w.at(-1)}`;
+}
+
 /** "UpdateUserSettings" -> "Update" */
 export const verbOf = (name) => pascal(name).match(/^[A-Z][a-z0-9]*/)?.[0] ?? '';
 
-const QUERY_VERBS = ['Get', 'List', 'Find', 'Search', 'Fetch', 'Load', 'Count', 'Check', 'Obtener', 'Listar', 'Buscar'];
+const QUERY_VERBS = ['Get', 'List', 'Find', 'Search', 'Fetch', 'Load', 'Read', 'Count', 'Check', 'Obtener', 'Listar', 'Buscar'];
 
 /** Deduce si un caso de uso es de lectura (query) o de escritura (command) por su verbo. */
 export function inferKind(useCaseName) {

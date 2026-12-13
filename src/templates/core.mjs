@@ -60,7 +60,7 @@ export function useCaseTestFile(uc, imports, framework) {
   const header = framework === 'jest' ? '' : `import { describe, expect, it, vi } from 'vitest';\n`;
   const inputLiteral = uc.paramsType ? `{ ${uc.input.map((f) => `${f.name}: ${sampleValue(f)}`).join(', ')} }` : null;
   return `${header}import type { ${uc.repository.name} } from '${imports.repository}';
-import { ${uc.className} } from './${uc.className}';
+import { ${uc.className} } from '${imports.useCase}';
 
 describe('${uc.className}', () => {
   it('delega en ${uc.repository.name}.${uc.method}', async () => {
@@ -76,7 +76,7 @@ ${inputLiteral ? `    const input = ${inputLiteral};\n\n    await useCase.execut
 // ---------- Adaptadores ----------
 
 export function httpVerb(method) {
-  if (/^(find|get|search|list|count|fetch|load)/.test(method)) return 'GET';
+  if (/^(find|get|search|list|count|fetch|load|read)/.test(method)) return 'GET';
   if (/^(update|edit|save)/.test(method)) return 'PUT';
   if (/^(delete|remove)/.test(method)) return 'DELETE';
   return 'POST';
@@ -186,7 +186,15 @@ export const ${varName} = {};
 `;
 }
 
-export function publicApiFile(featureName) {
+export function publicApiFile(featureName, { serverOnly = false } = {}) {
   return `// API pública del feature "${featureName}". Otros features solo deben importar desde aquí.
-`;
+
+${serverOnly ? "import 'server-only';\n" : ''}`;
+}
+
+export function compositionFile(featureName, { serverOnly = false } = {}) {
+  return `// Composition root del feature "${featureName}": cada función arma un caso de uso con sus adaptadores.
+// Generado por hexgen; puedes editarlo, hexgen solo agrega lo que falta.
+
+${serverOnly ? "import 'server-only';\n" : ''}`;
 }

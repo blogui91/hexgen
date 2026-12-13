@@ -1,12 +1,15 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { createProject, toPosix } from './scanner.mjs';
+import { publicApiFiles } from './config.mjs';
 
 // Qué capa puede depender de cuál (la regla de dependencia de la arquitectura hexagonal).
 const ALLOWED = {
   domain: ['domain'],
   application: ['domain', 'application'],
-  infrastructure: ['domain', 'infrastructure'],
+  // application entra porque ahí pueden vivir los puertos (application/ports) que el adaptador implementa;
+  // lo que no puede es llamar a un caso de uso (se revisa aparte).
+  infrastructure: ['domain', 'application', 'infrastructure'],
   presentation: ['domain', 'application', 'presentation', 'root'],
   root: ['domain', 'application', 'infrastructure', 'presentation', 'root'], // container.ts / index.ts
 };
@@ -22,14 +25,21 @@ export function checkBoundaries(cwd, config) {
   const appDir = toPosix(path.join(cwd, config.paths.appDir));
   if (fs.existsSync(appDir)) project.addSourceFilesAtPaths([`${appDir}/**/*.ts`, `${appDir}/**/*.tsx`]);
   const featuresRoot = toPosix(path.join(cwd, config.paths.featuresDir)) + '/';
-  const publicApi = config.layout.publicApi.replace(/\.tsx?$/, '');
+  // client.ts y server.ts son las entradas públicas habituales en Next (separan código de cliente y servidor)
+  const publicApi = [...publicApiFiles(config.layout), 'index.ts', 'client.ts', 'server.ts'].map((f) => f.replace(/\.tsx?$/, ''));
+  const useCasesDir = config.layout.useCases.replace(/\/$/, '') + '/';
 
   const locate = (file) => {
     const f = toPosix(file);
     if (!f.startsWith(featuresRoot)) return null;
     const [feature, second, ...rest] = f.slice(featuresRoot.length).split('/');
     const layer = rest.length === 0 && second ? 'root' : second;
-    return { feature, layer, isPublicApi: rest.length === 0 && second?.replace(/\.tsx?$/, '') === publicApi };
+    return {
+      feature,
+      layer,
+      isPublicApi: rest.length === 0 && publicApi.includes(second?.replace(/\.tsx?$/, '')),
+      isUseCase: [second, ...rest].join('/').startsWith(useCasesDir),
+    };
   };
 
   const violations = [];
@@ -57,6 +67,10 @@ export function checkBoundaries(cwd, config) {
         if (!to.isPublicApi) {
           violations.push({ ...where, message: `"${from.feature}" importa "${spec}", interno de "${to.feature}". Importa desde su API pública (${config.paths.featuresAlias ?? '..'}/${to.feature}).` });
         }
+        continue;
+      }
+      if (from.layer === 'infrastructure' && to.isUseCase) {
+        violations.push({ ...where, message: `infrastructure no debe llamar a casos de uso ("${spec}"); solo implementa puertos.` });
         continue;
       }
       const allowed = ALLOWED[from.layer];

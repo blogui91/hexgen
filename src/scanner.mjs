@@ -22,6 +22,18 @@ export function createProject(cwd, config) {
   return project;
 }
 
+/** Clase que devuelve una función fábrica: `return new LoginUseCase(...)` -> "LoginUseCase" (solo el return de primer nivel). */
+export function createdClass(fn) {
+  const body = fn.getBody();
+  if (!body || !Node.isBlock(body)) return null;
+  for (const statement of body.getStatements()) {
+    if (!Node.isReturnStatement(statement)) continue;
+    const expr = statement.getExpression();
+    if (expr && Node.isNewExpression(expr)) return expr.getExpression().getText();
+  }
+  return null;
+}
+
 const PRIMITIVES = ['string', 'number', 'boolean'];
 
 /** Lee los campos de un tipo objeto (p. ej. el parámetro de execute) como [{name, type, optional, complex}] */
@@ -77,20 +89,27 @@ export function scanProject(project, cwd, config) {
         })),
     );
 
+    // Composition root: objeto container ({ x: new XUseCase() }) o funciones fábrica (createXUseCase()).
+    // composition.client.ts se ignora: arma servicios del navegador, no casos de uso de servidor.
+    const candidates = [...new Set([layout.container, 'composition.server.ts', 'composition.ts', 'container.ts'])];
     const containerFile = path.join(dir, layout.container);
     const container = { file: containerFile, exists: false, varName: null, wired: new Map() };
-    const containerSf = project.getSourceFile(containerFile);
-    if (containerSf) {
+    for (const sf of candidates.map((c) => project.getSourceFile(path.join(dir, c))).filter(Boolean)) {
+      if (!container.exists) container.file = sf.getFilePath();
       container.exists = true;
-      for (const decl of containerSf.getVariableDeclarations()) {
+      for (const decl of sf.getVariableDeclarations()) {
         const init = decl.getInitializer();
         if (!init || !Node.isObjectLiteralExpression(init)) continue;
         container.varName = decl.getName();
         for (const prop of init.getProperties()) {
           if (!Node.isPropertyAssignment(prop)) continue;
           const value = prop.getInitializer();
-          if (value && Node.isNewExpression(value)) container.wired.set(value.getExpression().getText(), prop.getName());
+          if (value && Node.isNewExpression(value)) container.wired.set(value.getExpression().getText(), `${decl.getName()}.${prop.getName()}`);
         }
+      }
+      for (const fn of sf.getFunctions().filter((f) => f.isExported())) {
+        const created = createdClass(fn);
+        if (created && !container.wired.has(created)) container.wired.set(created, `${fn.getName()}()`);
       }
     }
 

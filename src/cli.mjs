@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as p from '@clack/prompts';
 import pc from 'picocolors';
-import { CHOICES, CONFIG_FILE, describeChoices, detectProjectDefaults, loadConfig, saveConfig } from './config.mjs';
+import { CHOICES, CONFIG_FILE, compositionLayout, describeChoices, detectProjectDefaults, loadConfig, saveConfig } from './config.mjs';
 import { createProject, scanProject, toPosix } from './scanner.mjs';
 import { normalizePlan } from './plan.mjs';
 import { generate } from './generator.mjs';
@@ -104,6 +104,38 @@ async function init(cwd) {
     }
   }
 
+  // Convención de nombres y estructura de carpetas (detectadas de las features existentes)
+  config.naming = await ask(
+    p.select({
+      message: 'Convención de nombres de archivo',
+      initialValue: current.naming,
+      options: [
+        { value: 'kebab', label: 'kebab-case con rol', hint: 'auth.repository.ts, login.use-case.ts, login-form.tsx' },
+        { value: 'pascal', label: 'PascalCase', hint: 'AuthRepository.ts, LoginUseCase.ts, LoginForm.tsx' },
+      ],
+    }),
+  );
+  config.composition = await ask(
+    p.select({
+      message: 'Cómo se arman los casos de uso (composition root)',
+      initialValue: current.composition,
+      options: [
+        { value: 'factories', label: 'Funciones fábrica', hint: 'composition.ts con createLoginUseCase(); API pública en server.ts' },
+        { value: 'container', label: 'Objeto container', hint: 'container.ts con { login: new LoginUseCase(...) }; API pública en index.ts' },
+      ],
+    }),
+  );
+  if (config.composition !== current.composition) Object.assign(config.layout, compositionLayout(config.composition));
+  const layoutKeys = ['entities', 'repositories', 'useCases', 'adapters', 'screens', 'container', 'publicApi'];
+  p.note(layoutKeys.map((k) => `${k.padEnd(13)}${[].concat(config.layout[k]).join(', ')}`).join('\n'), 'Carpetas dentro de cada feature');
+  if (!(await ask(p.confirm({ message: '¿Son correctas?', initialValue: true })))) {
+    for (const key of layoutKeys) {
+      const value = await ask(p.text({ message: key, initialValue: [].concat(config.layout[key]).join(', ') }));
+      const list = value.split(',').map((s) => s.trim()).filter(Boolean);
+      config.layout[key] = key === 'publicApi' && list.length > 1 ? list : list[0] ?? config.layout[key];
+    }
+  }
+
   p.log.step('Opciones predeterminadas (se pueden cambiar en cada pantalla)');
   config.choices = await customizeChoices({ ...detected.choices, ...current.choices });
 
@@ -177,9 +209,23 @@ async function create(cwd, command, initialName, args) {
   }
 
   await project.save();
-  if (plan.choices.format === 'prettier' && result.changes.length) {
-    const r = spawnSync('npx', ['--no-install', 'prettier', '--write', ...result.changes.map((c) => c.file)], { cwd, shell: process.platform === 'win32', stdio: 'ignore' });
-    if (r.status !== 0) p.log.warn('No se pudo correr prettier (¿está instalado en el proyecto?).');
+  const formatters = {
+    prettier: ['prettier', '--write'],
+    biome: ['biome', 'check', '--write'],
+  };
+  const formatter = formatters[plan.choices.format];
+  if (formatter && result.changes.length) {
+    const shell = process.platform === 'win32';
+    // Con shell (Windows) las rutas van entre comillas: rutas como app/(private)/... rompen cmd.exe
+    const files = result.changes.map((c) => (shell ? `"${c.file}"` : c.file));
+    const r = spawnSync('npx', ['--no-install', ...formatter, ...files], { cwd, shell, encoding: 'utf8' });
+    const name = formatter[0];
+    if (r.error || /not found|could not determine executable|ENOENT/i.test(`${r.stderr}`)) {
+      p.log.warn(`No se pudo correr ${name} (¿está instalado en el proyecto?).`);
+    } else if (r.status !== 0) {
+      // biome check sale con error si quedan avisos de lint que no se corrigen solos
+      p.log.warn(`${name} formateó los archivos pero dejó avisos. Revísalos con: npx ${formatter.slice(0, -1).join(' ')}`);
+    }
   }
 
   for (const n of result.notes) p.log.info(n);
@@ -192,14 +238,14 @@ function list(cwd) {
   const scan = scanProject(createProject(cwd, config), cwd, config);
   if (!scan.features.length) return console.log(pc.yellow(`No encontré features en ${config.paths.featuresDir}`));
   for (const f of scan.features) {
-    console.log(`\n${pc.bold(f.name)} ${pc.dim(`(${f.useCases.length} casos de uso, container: ${f.container.exists ? f.container.varName : 'no existe'})`)}`);
+    console.log(`\n${pc.bold(f.name)} ${pc.dim(`(${f.useCases.length} casos de uso, composición: ${f.container.exists ? path.basename(f.container.file) : "no existe"})`)}`);
     for (const u of f.useCases) {
       const wired = u.wiredAs ? pc.green('●') : pc.yellow('○');
       const sig = `${u.input ? `(${u.input.typeText})` : '()'} → ${u.outputText}`;
       console.log(`  ${wired} ${u.className} ${pc.dim(sig)} ${pc.dim(u.kind)}${u.description ? `\n      ${pc.dim(u.description)}` : ''}`);
     }
   }
-  console.log(`\n${pc.green('●')} conectado en el container   ${pc.yellow('○')} sin conectar (hexgen lo conecta al reutilizarlo)\n`);
+  console.log(`\n${pc.green('●')} conectado en la composición   ${pc.yellow('○')} sin conectar (hexgen lo conecta al reutilizarlo)\n`);
 }
 
 // ---------------------------------------------------------------- check
