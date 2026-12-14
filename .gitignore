@@ -1,3 +1,6 @@
 node_modules
 .env
 .env.production
+.hexgen/
+# configuración local al probar hexgen dentro de esta carpeta
+/hexgen.config.json

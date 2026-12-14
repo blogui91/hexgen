@@ -185,7 +185,7 @@ function referencedDeclarations(root, cwd, budget = 6500) {
           used += text.length;
           picked.push({ file: sf.getFilePath(), text, depth });
           // Se sigue bajando por tipos y por funciones cortas (se mostraron completas): sus condiciones
-          // deciden las ramas (p. ej. buildHandoffLink devuelve null según isPlausibleLinkToken).
+          // deciden las ramas (p. ej. buildReturnUrl devuelve null según isValidToken).
           const fullFunction = Node.isFunctionDeclaration(decl) && text === decl.getText();
           if (Node.isInterfaceDeclaration(decl) || Node.isTypeAliasDeclaration(decl) || fullFunction) next.push(decl);
         }
@@ -213,7 +213,7 @@ function relevantHelpers(project, cwd, config, file, typeNames, withConstants, b
       const decl = decls[0];
       const full = decl.getText();
       const mentions = typeNames.some((t) => new RegExp(`\\b${t}\\b`).test(full));
-      // Constantes cortas (p. ej. LINK_TOKEN) solo para casos de uso: en módulos puros son ruido.
+      // Constantes cortas (p. ej. MAX_RETRIES) solo para casos de uso: en módulos puros son ruido.
       const smallConst = withConstants && Node.isVariableDeclaration(decl) && full.length < 160;
       if (!mentions && !smallConst) continue;
       const text = Node.isClassDeclaration(decl) ? (full.length <= 700 ? full : compactClass(decl)) : renderDeclaration(decl);

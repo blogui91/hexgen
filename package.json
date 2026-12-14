@@ -1,11 +1,38 @@
 {
   "name": "hexgen",
   "version": "0.1.0",
-  "description": "CLI interactivo para generar pantallas y casos de uso con arquitectura hexagonal en Next.js",
+  "description": "CLI para arquitectura hexagonal en Next.js: genera pantallas y casos de uso, valida fronteras entre capas y escribe pruebas unitarias con IA local (Ollama)",
+  "keywords": [
+    "nextjs",
+    "hexagonal-architecture",
+    "clean-architecture",
+    "ports-and-adapters",
+    "cli",
+    "code-generator",
+    "vitest",
+    "ollama",
+    "ts-morph"
+  ],
+  "author": "Cesar Santana",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/blogui91/hexgen.git"
+  },
+  "homepage": "https://github.com/blogui91/hexgen#readme",
+  "bugs": {
+    "url": "https://github.com/blogui91/hexgen/issues"
+  },
   "type": "module",
-  "bin": { "hexgen": "./bin/hexgen.mjs" },
-  "files": ["bin", "src"],
-  "engines": { "node": ">=18.17" },
+  "bin": {
+    "hexgen": "./bin/hexgen.mjs"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "engines": {
+    "node": ">=18.17"
+  },
   "scripts": {
     "gen": "hexgen"
   },

@@ -269,7 +269,7 @@ export function generate({ project, scan, plan, config, cwd }) {
 
   /**
    * Expresiones que el proyecto ya usa en sus fábricas para cada puerto, p. ej.
-   * "LinkTokenStore" -> "links()", "OnboardingRepository" -> "new TerramodaCoreOnboardingRepository()".
+   * "SessionStore" -> "sessions()", "OrderRepository" -> "new HttpOrderRepository()".
    * Solo se aceptan expresiones que funcionan a nivel de módulo (nada de variables locales de otra fábrica).
    */
   function knownArgs(sf) {
