@@ -23,6 +23,7 @@ CLI interactivo para trabajar con **arquitectura hexagonal (puertos y adaptadore
 - [Reglas que valida `hexgen check`](#reglas-que-valida-hexgen-check)
 - [Limitaciones conocidas](#limitaciones-conocidas)
 - [Desarrollo](#desarrollo)
+- [Licencia](#licencia)
 
 ## Requisitos
 
@@ -400,3 +401,7 @@ Es JavaScript ESM sin paso de compilación. Organización del código:
 | `src/format.mjs` | Ejecuta Prettier o Biome sobre los archivos escritos |
 
 Antes de abrir un PR, prueba el cambio con `--dry-run` en un proyecto real y corre `node --check` sobre los archivos que tocaste.
+
+## Licencia
+
+[MIT](LICENSE) © 2026 Cesar Santana
